@@ -1,0 +1,1430 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>15x15 Gizli Şah Oyunu (Online)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<style>
+  :root {
+    --bg: #0b0d14;
+    --panel: rgba(20, 24, 36, 0.90);
+    --border: rgba(255, 255, 255, 0.09);
+    --text: #f3f5fa;
+    --muted: #8b94ad;
+    --sq-light: #232838;
+    --sq-dark: #1a1e2c;
+    --coord-color: #8b94ad;
+    --gold: #f5c542;
+  }
+  body.theme-light {
+    --bg: #1e1c1a;
+    --panel: rgba(42, 39, 36, 0.95);
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #f6f1e7;
+    --muted: #c2b8a9;
+    --sq-light: #e0d2ba;
+    --sq-dark: #a68366;
+    --coord-color: #dfd4c3;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(52, 152, 219, 0.12), transparent 40%),
+      radial-gradient(circle at 80% 80%, rgba(231, 76, 60, 0.10), transparent 40%),
+      var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px;
+    min-height: 100vh;
+    transition: background 0.25s ease;
+  }
+
+  /* --- SOL ÜST KÜÇÜK TEMA SEÇİCİ --- */
+  .top-theme-switch {
+    position: fixed; top: 12px; left: 12px; z-index: 50;
+    display: flex; gap: 4px; background: var(--panel); padding: 4px;
+    border-radius: 8px; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .top-theme-switch button {
+    padding: 5px 10px; font-size: 11px; border-radius: 5px; border: none;
+    background: transparent; color: var(--muted); font-weight: 700; cursor: pointer;
+  }
+  .top-theme-switch button.theme-active { background: var(--gold); color: #111; }
+
+  h1 { margin: 0 0 14px; font-size: 22px; font-weight: 800; letter-spacing: 0.5px; }
+
+  /* --- LOBİ EKRANI --- */
+  .lobby-overlay {
+    position: fixed; inset: 0; background: rgba(11, 13, 20, 0.96); z-index: 200;
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .lobby-overlay.hidden { display: none; }
+  .lobby-card {
+    background: #171b27; border: 1px solid rgba(255,255,255,0.12); border-radius: 18px;
+    padding: 28px; width: 100%; max-width: 390px; display: flex; flex-direction: column; gap: 14px;
+    box-shadow: 0 25px 60px rgba(0,0,0,0.7); text-align: center;
+  }
+  .lobby-card h2 { margin: 0; color: var(--gold); font-size: 22px; }
+  .lobby-card input {
+    padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18);
+    background: #0d1018; color: #fff; font-size: 16px; text-align: center;
+    font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
+  }
+  .lobby-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .lobby-err { color: #ff6b6b; font-size: 13px; min-height: 18px; font-weight: 600; }
+
+  .room-badge {
+    background: rgba(245, 197, 66, 0.16); border: 1px solid rgba(245, 197, 66, 0.4);
+    color: var(--gold); padding: 8px 12px; border-radius: 10px; font-size: 13px;
+    font-weight: 800; text-align: center; cursor: pointer;
+  }
+  .room-badge small { display: block; font-weight: 500; color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+  .layout {
+    display: flex; flex-wrap: wrap; gap: 22px; justify-content: center;
+    align-items: flex-start; max-width: 1180px; width: 100%;
+  }
+  .board-wrap {
+    background: var(--panel); backdrop-filter: blur(12px); padding: 16px;
+    border-radius: 18px; border: 1px solid var(--border); box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+  }
+  @keyframes boardShake {
+    0% { transform: translate(0, 0); } 20% { transform: translate(-5px, 4px); }
+    40% { transform: translate(5px, -4px); } 60% { transform: translate(-4px, -3px); }
+    80% { transform: translate(4px, 3px); } 100% { transform: translate(0, 0); }
+  }
+  .board-wrap.shake { animation: boardShake 0.35s ease-out; }
+
+  .board {
+    display: grid; grid-template-columns: 24px repeat(15, 36px);
+    grid-template-rows: repeat(15, 36px) 24px; gap: 1px; user-select: none;
+  }
+  .coord { display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--coord-color); }
+  .cell {
+    width: 36px; height: 36px; border-radius: 4px; display: flex; align-items: center;
+    justify-content: center; position: relative; cursor: pointer;
+    transition: transform 0.1s ease, background 0.2s ease, box-shadow 0.15s ease;
+  }
+  body.theme-light .cell { border-radius: 0; }
+  .cell.light { background: var(--sq-light); }
+  .cell.dark { background: var(--sq-dark); }
+  .cell:hover { outline: 2px solid rgba(255,255,255,0.55); z-index: 4; }
+
+  .cell.spawn-0 { background-image: linear-gradient(135deg, rgba(231,76,60,0.28), rgba(231,76,60,0.08)); box-shadow: inset 0 0 0 1.5px rgba(231,76,60,0.55); }
+  .cell.spawn-1 { background-image: linear-gradient(135deg, rgba(52,152,219,0.28), rgba(52,152,219,0.08)); box-shadow: inset 0 0 0 1.5px rgba(52,152,219,0.55); }
+  .cell.spawn-2 { background-image: linear-gradient(135deg, rgba(46,204,113,0.28), rgba(46,204,113,0.08)); box-shadow: inset 0 0 0 1.5px rgba(46,204,113,0.55); }
+  .cell.spawn-3 { background-image: linear-gradient(135deg, rgba(155,89,182,0.28), rgba(155,89,182,0.08)); box-shadow: inset 0 0 0 1.5px rgba(155,89,182,0.55); }
+
+  .cell.selected { outline: 2.5px solid var(--gold); box-shadow: 0 0 14px rgba(245, 197, 66, 0.65); z-index: 5; }
+  .cell.valid-move { box-shadow: inset 0 0 0 2.5px var(--gold), inset 0 0 12px rgba(245, 197, 66, 0.38); }
+  .cell.mine-target { box-shadow: inset 0 0 0 2px #ff7b00, inset 0 0 10px rgba(255, 123, 0, 0.35); }
+  .cell.radar-preview { background: rgba(52, 152, 219, 0.42) !important; box-shadow: inset 0 0 12px rgba(0, 210, 255, 0.8); }
+  .cell.bomb-preview { background: rgba(255, 95, 20, 0.45) !important; box-shadow: inset 0 0 12px rgba(255, 140, 0, 0.7); }
+
+  @keyframes nukeFlash {
+    0% { transform: scale(0.95); background: #fff6c2; box-shadow: 0 0 28px #ffae00, 0 0 55px #ff3b00; }
+    30% { transform: scale(1.18); background: #ff6a00; box-shadow: 0 0 36px #ff2a00, inset 0 0 14px #fff; }
+    100% { transform: scale(1); background: rgba(255, 65, 20, 0.18); box-shadow: none; }
+  }
+  .cell.exploding { animation: nukeFlash 1.3s cubic-bezier(0.22, 1, 0.36, 1); z-index: 6; }
+  .cell.bombed-mark::after {
+    content: ""; position: absolute; inset: 4px; border: 1.5px dashed rgba(255, 110, 40, 0.65);
+    border-radius: 4px; pointer-events: none;
+  }
+
+  /* Şah & animasyonlu pörtlek gözler */
+  @keyframes kingPop {
+    0% { transform: scale(0.65); opacity: 0.5; } 70% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); }
+  }
+  .king-svg {
+    width: 31px; height: 31px; z-index: 3;
+    filter: drop-shadow(0 3px 4px rgba(0,0,0,0.85)) drop-shadow(0 0 6px rgba(245,197,66,0.45));
+    animation: kingPop 0.28s ease-out;
+  }
+  @keyframes lookAround {
+    0%, 15% { transform: translate(0, 0); } 25%, 40% { transform: translate(-2px, -0.5px); }
+    50%, 65% { transform: translate(2px, -0.5px); } 75%, 85% { transform: translate(0, -1.5px); }
+    95%, 100% { transform: translate(0, 0); }
+  }
+  .king-pupil { animation: lookAround 3.8s infinite ease-in-out; transform-box: fill-box; transform-origin: center; }
+  @keyframes blinkEye {
+    0%, 46%, 50%, 96%, 100% { transform: scaleY(1); } 48%, 98% { transform: scaleY(0.1); }
+  }
+  .king-eye-group { animation: blinkEye 4.2s infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes shockShake {
+    0%, 100% { transform: scale(1.22) translate(0, 0); } 25% { transform: scale(1.28) translate(-1.5px, 1px); }
+    50% { transform: scale(1.25) translate(1.5px, -1px); } 75% { transform: scale(1.28) translate(-1px, -1px); }
+  }
+  .king-svg.shocked .king-eye-group { animation: shockShake 0.16s infinite !important; transform-box: fill-box; transform-origin: center; }
+  .king-svg.shocked .king-pupil circle:first-child { r: 1.4; }
+  @keyframes kingDie {
+    0% { transform: scale(1) rotate(0deg); opacity: 1; } 30% { transform: scale(1.15) rotate(-18deg); opacity: 1; }
+    100% { transform: scale(0.7) rotate(-85deg) translateY(8px); opacity: 0; }
+  }
+  .king-svg.dead { animation: kingDie 1.1s ease-in forwards !important; }
+
+  @keyframes minePlant { 0% { transform: translateY(-8px) scale(0.7); opacity: 0; } 100% { transform: translateY(0) scale(1); opacity: 1; } }
+  .mine-svg { width: 24px; height: 24px; z-index: 2; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.85)); animation: minePlant 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes mineLed { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.2; transform: scale(0.75); } }
+  .mine-led { animation: mineLed 1.05s infinite ease-in-out; transform-box: fill-box; transform-origin: center; }
+
+  @keyframes turnGlow { 0%, 100% { box-shadow: 0 0 8px rgba(245, 197, 66, 0.25); } 50% { box-shadow: 0 0 20px rgba(245, 197, 66, 0.78); } }
+  .status-pill.my-turn { animation: turnGlow 1.5s infinite; }
+
+  @keyframes floatUp {
+    0% { transform: translate(-50%, 0) scale(0.7); opacity: 1; }
+    30% { transform: translate(-50%, -18px) scale(1.2); opacity: 1; }
+    100% { transform: translate(-50%, -48px) scale(0.95); opacity: 0; }
+  }
+  .float-text {
+    position: fixed; font-weight: 900; font-size: 20px; pointer-events: none; z-index: 9999;
+    text-shadow: 0 2px 6px rgba(0,0,0,0.9); animation: floatUp 0.9s ease-out forwards;
+  }
+
+  @keyframes shockwaveRing {
+    0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0.95; border-width: 6px; }
+    100% { transform: translate(-50%, -50%) scale(3.4); opacity: 0; border-width: 1px; }
+  }
+  .shockwave {
+    position: fixed; width: 44px; height: 44px; border-radius: 50%;
+    border: 5px solid #ff9d00; pointer-events: none; z-index: 998;
+    animation: shockwaveRing 0.65s ease-out forwards;
+  }
+
+  .side {
+    background: var(--panel); backdrop-filter: blur(12px); padding: 18px;
+    border-radius: 18px; border: 1px solid var(--border); width: 326px;
+    display: flex; flex-direction: column; gap: 11px; box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+  }
+  .status-pill { font-size: 14px; font-weight: 800; color: var(--gold); background: rgba(245, 197, 66, 0.14); border: 1px solid rgba(245, 197, 66, 0.35); padding: 10px 12px; border-radius: 10px; text-align: center; }
+  .players { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .p-card { padding: 9px 10px; border-radius: 10px; background: rgba(10, 12, 19, 0.55); border: 1.5px solid var(--border); font-size: 12.5px; }
+  .p-card.active { border-color: var(--gold); box-shadow: 0 0 14px rgba(245, 197, 66, 0.25); }
+  .p-card.dead { opacity: 0.4; text-decoration: line-through; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; box-shadow: 0 0 6px currentColor; }
+
+  .hp-bar-wrap { width: 100%; height: 7px; background: rgba(255,255,255,0.12); border-radius: 99px; overflow: hidden; margin-top: 5px; }
+  .hp-bar-fill { height: 100%; background: linear-gradient(90deg, #2ecc71, #a3e635); border-radius: 99px; transition: width 0.35s ease, background 0.35s ease; }
+  .hp-bar-fill.mid { background: linear-gradient(90deg, #f39c12, #f5c542); }
+  .hp-bar-fill.low { background: linear-gradient(90deg, #c0392b, #ff4d4d); }
+  .hp-text { font-size: 10.5px; font-weight: 800; color: #e6e6e6; margin-top: 2px; display: block; }
+
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button {
+    padding: 10px 9px; border: 1px solid var(--border); border-radius: 10px;
+    background: rgba(255,255,255,0.08); color: var(--text); font-weight: 800;
+    cursor: pointer; font-size: 12.5px; transition: all 0.15s;
+  }
+  button:hover:not(:disabled) { background: rgba(255,255,255,0.16); transform: translateY(-1px); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button.mine-btn.active-mode { background: linear-gradient(135deg, #f5c542, #e0a81c); color: #111; border-color: transparent; }
+  button.nuke-btn.active-mode { background: linear-gradient(135deg, #ff7b00, #e63900); color: #fff; border-color: transparent; }
+  button:disabled { opacity: 0.32; cursor: not-allowed; }
+
+  /* --- KART SLOTLARI --- */
+  .joker-panel { display: flex; flex-direction: column; gap: 6px; }
+  .joker-title { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .joker-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .joker-card-btn {
+    padding: 8px 6px; font-size: 11.5px; border-radius: 8px;
+    background: linear-gradient(135deg, rgba(155,89,182,0.35), rgba(52,152,219,0.28));
+    border: 1.5px solid rgba(255,255,255,0.22); color: #fff; text-align: center;
+  }
+  .joker-card-btn.active-joker { background: linear-gradient(135deg, #00d2ff, #0077ff); color: #fff; border-color: #fff; }
+
+  .reset-btn { width: 100%; background: rgba(231, 76, 60, 0.18); border-color: rgba(231, 76, 60, 0.38); color: #ffb8b0; font-size: 12px; padding: 8px; }
+  .log { background: rgba(10, 12, 19, 0.55); border: 1px solid var(--border); padding: 9px; border-radius: 10px; height: 145px; overflow-y: auto; font-size: 11.5px; color: #d3d9eb; line-height: 1.45; }
+  .log div { border-bottom: 1px solid rgba(255,255,255,0.06); padding: 3px 0; }
+
+  /* --- KART DAĞITMA + 3D FLIP ANİMASYONU --- */
+  .deal-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(8, 10, 16, 0.88);
+    z-index: 180; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  }
+  .deal-overlay.open { display: flex; }
+  .deal-title { font-size: 26px; font-weight: 900; color: var(--gold); letter-spacing: 1px; text-shadow: 0 4px 16px rgba(0,0,0,0.8); }
+  .deal-stage { position: relative; width: 320px; height: 180px; display: flex; align-items: center; justify-content: center; }
+  .deck-card {
+    position: absolute; width: 88px; height: 124px; border-radius: 12px;
+    background: linear-gradient(135deg, #2b2f45, #181b28);
+    border: 2px solid var(--gold); box-shadow: 0 10px 25px rgba(0,0,0,0.7);
+    display: flex; align-items: center; justify-content: center; font-size: 32px; color: var(--gold);
+    transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
+  }
+  .reveal-cards { display: flex; gap: 18px; perspective: 900px; min-height: 155px; }
+  .flip-card { width: 138px; height: 170px; position: relative; transform-style: preserve-3d; transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
+  .flip-card.flipped { transform: rotateY(180deg); }
+  .flip-face {
+    position: absolute; inset: 0; backface-visibility: hidden; border-radius: 14px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 12px; text-align: center; box-shadow: 0 14px 30px rgba(0,0,0,0.65);
+  }
+  .flip-back { background: linear-gradient(135deg, #2b2f45, #181b28); border: 2px solid var(--gold); font-size: 36px; color: var(--gold); }
+  .flip-front {
+    transform: rotateY(180deg);
+    background: linear-gradient(135deg, #2d1e4a, #1d3557);
+    border: 2px solid #f5c542; color: #fff; gap: 8px;
+  }
+  .flip-front b { font-size: 14px; color: var(--gold); }
+  .flip-front span { font-size: 11px; color: #dce4f7; line-height: 1.35; }
+
+  /* --- SHOWTIME, ELENDİ & BİTİRİCİ KARARMA --- */
+  .finisher-dim { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); z-index: 140; pointer-events: none; }
+  .finisher-dim.open { display: block; }
+  @keyframes kingSplatSlide {
+    0% { transform: translate(-50%, -50%) scale(0.15) rotate(-25deg); opacity: 0; }
+    16% { transform: translate(-50%, -50%) scale(1.18) rotate(8deg); opacity: 1; }
+    26% { transform: translate(-50%, -50%) scale(1.0) rotate(0deg); opacity: 1; }
+    42% { transform: translate(-50%, -48%) scale(1.02, 0.96) rotate(0deg); opacity: 1; }
+    100% { transform: translate(-50%, 65vh) scale(0.95, 1.08) rotate(12deg); opacity: 0.2; }
+  }
+  .splat-king {
+    position: fixed; left: 50%; top: 44%; width: min(65vw, 340px); height: min(65vw, 340px);
+    z-index: 160; pointer-events: none; filter: drop-shadow(0 18px 30px rgba(0,0,0,0.85));
+    animation: kingSplatSlide 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .showtime-overlay, .elim-overlay {
+    display: none; position: fixed; inset: 0; z-index: 150; align-items: center;
+    justify-content: center; flex-direction: column; pointer-events: none; background: rgba(0, 0, 0, 0.45);
+  }
+  .showtime-overlay.open, .elim-overlay.open { display: flex; }
+  @keyframes showtimePop { 0% { transform: scale(0.35) rotate(-4deg); opacity: 0; } 25% { transform: scale(1.12) rotate(0deg); opacity: 1; } 80% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.2); opacity: 0; } }
+  .showtime-text { font-size: clamp(46px, 8vw, 84px); font-weight: 900; letter-spacing: 6px; color: #fff; text-transform: uppercase; text-shadow: 0 0 25px #ffae00, 0 0 55px #ff3b00, 0 6px 14px #000; animation: showtimePop 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+  .showtime-sub { margin-top: 8px; font-size: 18px; font-weight: 800; color: #ffe28a; text-shadow: 0 2px 8px #000; }
+  @keyframes elimPop { 0% { transform: scale(0.4); opacity: 0; } 20% { transform: scale(1.12); opacity: 1; } 80% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.18); opacity: 0; } }
+  .elim-text { font-size: clamp(42px, 7.5vw, 76px); font-weight: 900; letter-spacing: 4px; color: #fff; text-transform: uppercase; text-align: center; padding: 0 16px; animation: elimPop 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
+  /* --- TAM EKRAN LICHESS ARAYÜZÜ --- */
+  .duel-overlay { display: none; position: fixed; inset: 0; background: #161512; z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+  .duel-overlay.open { display: flex; }
+  .lichess-layout { display: flex; align-items: center; justify-content: center; gap: 28px; width: 100%; max-width: 1200px; height: 100%; }
+  .lichess-board-container { position: relative; width: min(86vh, 86vw); height: min(86vh, 86vw); max-width: 720px; max-height: 720px; box-shadow: 0 10px 35px rgba(0,0,0,0.75); user-select: none; touch-action: none; }
+  .duel-board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); width: 100%; height: 100%; }
+  .d-cell { position: relative; display: flex; align-items: center; justify-content: center; cursor: grab; }
+  .d-cell.light { background: #e0d2ba; }
+  .d-cell.dark { background: #a68366; }
+  .d-cell.last-move { background-image: linear-gradient(rgba(155, 199, 0, 0.41), rgba(155, 199, 0, 0.41)); }
+  .d-cell.d-selected { background-color: #829674 !important; background-image: none !important; }
+  .d-cell.in-check { background-image: radial-gradient(ellipse at center, rgba(255,0,0,0.92) 0%, rgba(231,0,0,0.6) 35%, rgba(169,0,0,0) 75%) !important; }
+  .d-cell.d-target::after { content: ""; position: absolute; width: 28%; height: 28%; background: rgba(68, 92, 62, 0.62); border-radius: 50%; pointer-events: none; }
+  .d-cell.d-capture::after { content: ""; position: absolute; inset: 4%; border: 6px solid rgba(68, 92, 62, 0.62); border-radius: 50%; pointer-events: none; }
+  .d-piece-img { width: 90%; height: 90%; pointer-events: none; z-index: 2; user-select: none; }
+  .d-coord-rank { position: absolute; top: 3px; right: 4px; font-size: 13px; font-weight: 700; pointer-events: none; }
+  .d-coord-file { position: absolute; bottom: 2px; left: 4px; font-size: 13px; font-weight: 700; pointer-events: none; }
+  .d-cell.light .d-coord-rank, .d-cell.light .d-coord-file { color: #a68366; }
+  .d-cell.dark .d-coord-rank, .d-cell.dark .d-coord-file { color: #e0d2ba; }
+  .dragging-piece { position: fixed; pointer-events: none; z-index: 9999; transform: translate(-50%, -50%) scale(1.08); filter: drop-shadow(0 8px 12px rgba(0,0,0,0.45)); }
+  .lichess-side { width: 260px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; color: #bababa; }
+  .lichess-meta { background: #262421; border-radius: 6px; padding: 14px; font-size: 13px; line-height: 1.5; border: 1px solid #35322e; }
+  .lichess-meta b { color: #e6e6e6; font-size: 14px; }
+  .first-move-banner { display: none; text-align: center; font-size: 13px; font-weight: 700; color: #fff; background: #c33; padding: 8px 10px; border-radius: 5px; }
+  .first-move-banner.show { display: block; }
+  .lichess-player-box { background: #262421; border-radius: 6px; padding: 12px 14px; border: 1px solid #35322e; display: flex; flex-direction: column; gap: 8px; }
+  .lichess-player-name { font-size: 15px; font-weight: 700; color: #ececec; }
+  .lichess-clock { font-family: 'Roboto Mono', monospace; font-size: 32px; font-weight: 700; padding: 8px 14px; border-radius: 4px; background: #1b1a18; color: #8c8c8c; text-align: center; border: 1px solid #333; }
+  .lichess-clock.running { background: #384722; color: #e2f1c8; border-color: #629924; }
+  .lichess-clock.low { background: #5a2222; color: #ffb8b8; border-color: #c33; }
+  .duel-status { font-size: 13.5px; color: #e6e6e6; font-weight: 700; text-align: center; }
+
+  @media (max-width: 900px) {
+    .lichess-layout { flex-direction: column; gap: 12px; }
+    .lichess-side { width: min(86vw, 420px); flex-direction: row; flex-wrap: wrap; }
+    .lichess-board-container { width: min(88vw, 62vh); height: min(88vw, 62vh); }
+  }
+</style>
+</head>
+<body>
+
+<div class="top-theme-switch">
+  <button id="btnDark" class="theme-active" onclick="setTheme('dark')">Koyu</button>
+  <button id="btnLight" onclick="setTheme('light')">Açık</button>
+</div>
+
+<div class="lobby-overlay" id="lobbyOverlay">
+  <div class="lobby-card">
+    <h2>15×15 Gizli Şah Online</h2>
+    <input type="text" id="roomInput" placeholder="ODA KODU (Örn: A1B2)" maxlength="6">
+    <div class="lobby-btns">
+      <button class="mine-btn active-mode" onclick="createRoom()">Oda Oluştur</button>
+      <button onclick="joinRoom()">Odaya Katıl</button>
+    </div>
+    <div class="lobby-err" id="lobbyErr"></div>
+  </div>
+</div>
+
+<h1>15×15 Gizli Şah Oyunu</h1>
+
+<div class="layout">
+  <div class="board-wrap" id="boardWrap">
+    <div id="board" class="board"></div>
+  </div>
+
+  <div class="side">
+    <div class="room-badge" id="roomBadge" onclick="copyRoomCode()">
+      Oda: —
+      <small>Kodu kopyalamak için tıkla</small>
+    </div>
+    <div id="status" class="status-pill"></div>
+
+    <div class="players" id="players"></div>
+
+    <div class="btns">
+      <button id="btnMine" class="mine-btn" onclick="toggleMode('mine')">MAYIN (-1) [0/3]</button>
+      <button id="btnNuke" class="nuke-btn" onclick="toggleMode('nuke')">NUKE (-3)</button>
+    </div>
+
+    <div class="joker-panel">
+      <div class="joker-title">Joker Kartların</div>
+      <div class="joker-slots" id="jokerSlots"></div>
+    </div>
+
+    <button class="reset-btn" onclick="resetGame()">Oyunu Sıfırla (Oda)</button>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<!-- KART DAĞITMA ANİMASYONU -->
+<div class="deal-overlay" id="dealOverlay">
+  <div class="deal-title" id="dealTitle">Kartlar Dağıtılıyor...</div>
+  <div class="deal-stage" id="dealStage"></div>
+  <div class="reveal-cards" id="revealCards"></div>
+</div>
+
+<div class="finisher-dim" id="finisherDim"></div>
+
+<div class="showtime-overlay" id="showtimeOverlay">
+  <div class="showtime-text">SHOWTIME!</div>
+  <div class="showtime-sub" id="showtimeSub"></div>
+</div>
+
+<div class="elim-overlay" id="elimOverlay">
+  <div class="elim-text" id="elimText"></div>
+</div>
+
+<div class="duel-overlay" id="duelOverlay">
+  <div class="lichess-layout">
+    <div class="lichess-board-container" id="duelBoardContainer">
+      <div class="duel-board" id="duelBoard"></div>
+    </div>
+    <div class="lichess-side">
+      <div class="lichess-player-box">
+        <div class="lichess-player-name" id="duelBlackName">Siyah</div>
+        <div class="lichess-clock" id="duelBlackTime">01:00</div>
+      </div>
+      <div class="lichess-meta">
+        <b>1+0 • Bullet</b><br>
+        Şah Düellosu • Kazanan +9 Puan
+      </div>
+      <div class="first-move-banner" id="firstMoveBanner">
+        Beyaz ilk hamle: <span id="firstMoveTimer">15</span>s
+      </div>
+      <div class="duel-status" id="duelStatus">Sıra: Beyaz</div>
+      <button id="btnDuelDoubleMove" onclick="activateDoubleMove()" style="display:none; background:linear-gradient(135deg,#f5c542,#ff9d00); color:#111; border:none;">
+        ⚡ Çifte Hamle Kullan
+      </button>
+      <button id="btnDuelForceDraw" onclick="activateForceDraw()" style="display:none; background:linear-gradient(135deg,#3498db,#00d2ff); color:#111; border:none;">
+        🤝 Zorunlu Beraberlik
+      </button>
+      <div class="lichess-player-box">
+        <div class="lichess-clock" id="duelWhiteTime">01:00</div>
+        <div class="lichess-player-name" id="duelWhiteName">Beyaz</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBB_yrGomSe4tVSil6gA6jUMYSIWSTo9iI",
+  authDomain: "oyunn-85473.firebaseapp.com",
+  databaseURL: "https://oyunn-85473-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "oyunn-85473",
+  storageBucket: "oyunn-85473.firebasestorage.app",
+  messagingSenderId: "695057095725",
+  appId: "1:695057095725:web:07ee8b512527396a3c2ca4",
+  measurementId: "G-0ZSMZY19NT"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const SIZE = 15;
+const MAX_MINES = 3;
+const MAX_HP = 12;
+const LETTERS = "abcdefghijklmno";
+const COLORS = ["#ff4d4d", "#1e90ff", "#27ae60", "#9b59b6"];
+const NAMES = ["Kırmızı", "Mavi", "Yeşil", "Mor"];
+const SPAWNS = [
+  { r1: 0, r2: 2, c1: 6, c2: 8 },
+  { r1: 6, r2: 8, c1: 12, c2: 14 },
+  { r1: 12, r2: 14, c1: 6, c2: 8 },
+  { r1: 6, r2: 8, c1: 0, c2: 2 }
+];
+const CBURNETT_BASE = "https://lichess1.org/assets/piece/cburnett/";
+const pieceImgUrl = (c, t) => `${CBURNETT_BASE}${c}${t.toUpperCase()}.svg`;
+
+/* --- 8 KARTLIK DESTE & KISITLAMALI DAĞITIM --- */
+const JOKERS = [
+  { id: "double_move", name: "⚡ Çifte Hamle", desc: "Bullet düellosunda 1 kez art arda 2 hamle yap" },
+  { id: "force_draw",  name: "🤝 Zorunlu Beraberlik", desc: "Bullet düellosunu direkt berabere bitir (2 kare savrulma, -1 can)" },
+  { id: "mega_mine",   name: "💣 Mega Mayın", desc: "Mayınların 2 kare kaplar ve 2 kat hasar (-6 Can) verir" },
+  { id: "iron_dome",   name: "🧱 Demir Kubbe", desc: "NUKE saldırılarından hiç hasar almazsın" },
+  { id: "double_pts",  name: "💰 Çifte Puan", desc: "İlk 4 tur boyunca aldığın her puan 2'ye katlanır" },
+  { id: "reflect",     name: "🪞 Yansıtma", desc: "Aldığın ilk hasar, hasarı verene geri yansır" },
+  { id: "radar",       name: "📡 Radar (3×3)", desc: "Her turda 1 kez 3×3 alanı tarar (şah & mayın sayısı)" },
+  { id: "mega_nuke",   name: "☢️ MEGA NUKE", desc: "Attığın her NUKE 3×3'lük alanı vurur" }
+];
+const hasJoker = (pl, id) => Array.isArray(pl?.jokers) && pl.jokers.includes(id);
+
+function countActiveMineGroups(mines, ownerId) {
+  const groups = new Set();
+  (mines || []).forEach(m => {
+    if (m.owner === ownerId) groups.add(m.groupId || `${m.owner}_${m.r}_${m.c}`);
+  });
+  return groups.size;
+}
+
+function dealBalancedCards() {
+  const hands = [[], [], [], []];
+  const shuffle = arr => [...arr].sort(() => Math.random() - 0.5);
+
+  const bulletPair = shuffle(["double_move", "force_draw"]);
+  const bSeats = shuffle([0, 1, 2, 3]);
+  hands[bSeats[0]].push(bulletPair[0]);
+  hands[bSeats[1]].push(bulletPair[1]);
+
+  const defPair = shuffle(["mega_mine", "iron_dome"]);
+  const dSeats = shuffle([0, 1, 2, 3]);
+  hands[dSeats[0]].push(defPair[0]);
+  hands[dSeats[1]].push(defPair[1]);
+
+  const rest = shuffle(["double_pts", "reflect", "radar", "mega_nuke"]);
+  rest.forEach(card => {
+    const avail = [0, 1, 2, 3].filter(i => hands[i].length < 2);
+    hands[avail[Math.floor(Math.random() * avail.length)]].push(card);
+  });
+  return hands;
+}
+
+let roomId = null;
+let mySeat = -1;
+let roomRef = null;
+let state = null;
+
+let mode = "play";
+let selectedPiece = null;
+let duelChess = null;
+let duelSelected = null;
+let duelTimer = null;
+let dragState = null;
+let lastElimId = null;
+let lastShowtimeId = null;
+let lastBombId = null;
+let lastMineBoomId = null;
+let lastDealId = null;
+let mineBoomCellKey = null;
+let mineBoomVictimId = -1;
+let finisherRunning = false;
+let radarUsedThisTurn = false;
+
+/* --- SES EFEKTLERİ --- */
+function playTone(freq, endFreq, duration, type = "sine", vol = 0.2) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, ctx.currentTime + duration);
+    gain.gain.setValueAtTime(vol, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + duration);
+  } catch (e) {}
+}
+const playExplosionSound = () => playTone(140, 32, 0.6, "triangle", 0.85);
+const playStepSound = () => playTone(320, 140, 0.08, "triangle", 0.22);
+const playMinePlantSound = () => playTone(680, 260, 0.14, "square", 0.12);
+const playCardDealSound = () => playTone(520, 880, 0.07, "sine", 0.12);
+
+/* --- GÖRSEL EFEKTLER (VFX) --- */
+function spawnFloatingText(r, c, text, color = "#f5c542") {
+  const cell = document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
+  if (!cell) return;
+  const rect = cell.getBoundingClientRect();
+  const el = document.createElement("div");
+  el.className = "float-text";
+  el.textContent = text;
+  el.style.color = color;
+  el.style.left = `${rect.left + rect.width / 2}px`;
+  el.style.top = `${rect.top + rect.height / 2}px`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 920);
+}
+
+function spawnExplosionVFX(r, c, colorA = "#ffae00", colorB = "#ff3b00") {
+  const cell = document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
+  if (!cell) return;
+  const rect = cell.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+
+  const ring = document.createElement("div");
+  ring.className = "shockwave";
+  ring.style.left = `${cx}px`; ring.style.top = `${cy}px`; ring.style.borderColor = colorA;
+  document.body.appendChild(ring);
+  setTimeout(() => ring.remove(), 680);
+
+  for (let i = 0; i < 16; i++) {
+    const spark = document.createElement("div");
+    spark.style.cssText = `
+      position: fixed; width: 6px; height: 6px; border-radius: 50%;
+      background: ${i % 2 === 0 ? colorA : colorB}; left: ${cx}px; top: ${cy}px;
+      pointer-events: none; z-index: 999;
+      transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.55s ease-out;
+    `;
+    document.body.appendChild(spark);
+    const angle = (Math.PI * 2 * i) / 16 + (Math.random() * 0.25);
+    const dist = 28 + Math.random() * 44;
+    requestAnimationFrame(() => {
+      spark.style.transform = `translate(${Math.cos(angle)*dist}px, ${Math.sin(angle)*dist}px) scale(0.15)`;
+      spark.style.opacity = "0";
+    });
+    setTimeout(() => spark.remove(), 580);
+  }
+}
+
+/* --- KART DAĞITMA + 3D FLIP ANİMASYONU --- */
+function playDealAnimation(myCards) {
+  const ov = document.getElementById("dealOverlay");
+  const stage = document.getElementById("dealStage");
+  const reveal = document.getElementById("revealCards");
+  const title = document.getElementById("dealTitle");
+  stage.innerHTML = ""; reveal.innerHTML = "";
+  title.textContent = "Kartlar Dağıtılıyor...";
+  ov.classList.add("open");
+
+  const targets = [
+    { x: 0, y: -220 }, { x: 260, y: 0 }, { x: 0, y: 220 }, { x: -260, y: 0 }
+  ];
+
+  for (let i = 0; i < 8; i++) {
+    const c = document.createElement("div");
+    c.className = "deck-card";
+    c.textContent = "🃏";
+    stage.appendChild(c);
+    setTimeout(() => {
+      const t = targets[i % 4];
+      playCardDealSound();
+      c.style.transform = `translate(${t.x}px, ${t.y}px) rotate(${(i % 2 ? 18 : -18)}deg) scale(0.65)`;
+      c.style.opacity = "0";
+    }, 180 + i * 170);
+  }
+
+  setTimeout(() => {
+    stage.innerHTML = "";
+    title.textContent = "Senin 2 Kartın!";
+    (myCards || []).forEach(cardId => {
+      const def = JOKERS.find(x => x.id === cardId) || { name: cardId, desc: "" };
+      const wrap = document.createElement("div");
+      wrap.className = "flip-card";
+      wrap.innerHTML = `
+        <div class="flip-face flip-back">🃏</div>
+        <div class="flip-face flip-front"><b>${def.name}</b><span>${def.desc}</span></div>
+      `;
+      reveal.appendChild(wrap);
+      setTimeout(() => { wrap.classList.add("flipped"); playCardDealSound(); }, 180);
+    });
+  }, 1750);
+
+  setTimeout(() => ov.classList.remove("open"), 4600);
+}
+
+function makeInitialState() {
+  return {
+    phase: "waiting",
+    turn: 0,
+    moveCount: 0,
+    dealEventId: 0,
+    players: [0,1,2,3].map(i => ({
+      id: i, name: NAMES[i], color: COLORS[i], score: 0, hp: MAX_HP,
+      alive: true, king: null, joined: i === 0, jokers: []
+    })),
+    mines: [],
+    lastBomb: [],
+    bombEventId: 0,
+    mineBoomEvent: { id: 0, ownerId: -1, victimId: -1, r: -1, c: -1 },
+    logs: ["Oda kuruldu! 4 oyuncunun da katılması bekleniyor..."],
+    elimEvent: { id: 0, playerId: -1 },
+    duel: { active: false, phase: "none", id: 0, whiteId: -1, blackId: -1, prevPos: null, fen: null, whiteTime: 60, blackTime: 60, firstMoveTime: 15, firstMoveDone: false, lastMove: null, doubleMoveActive: false, updatedAt: Date.now() }
+  };
+}
+
+function generateRoomCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "";
+  for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+function createRoom() {
+  roomId = generateRoomCode();
+  mySeat = 0;
+  roomRef = db.ref(`rooms/${roomId}`);
+  roomRef.set(makeInitialState()).then(() => enterRoom()).catch(err => {
+    document.getElementById("lobbyErr").textContent = "Hata: " + err.message;
+  });
+}
+
+function joinRoom() {
+  const code = document.getElementById("roomInput").value.trim().toUpperCase();
+  if (!code) { document.getElementById("lobbyErr").textContent = "Lütfen bir oda kodu gir."; return; }
+  const ref = db.ref(`rooms/${code}`);
+  ref.once("value").then(snap => {
+    if (!snap.exists()) { document.getElementById("lobbyErr").textContent = "Böyle bir oda bulunamadı!"; return; }
+    const data = snap.val();
+    const emptyIdx = data.players.findIndex(p => !p.joined);
+    if (emptyIdx === -1) { document.getElementById("lobbyErr").textContent = "Oda dolu (4/4)!"; return; }
+    roomId = code;
+    mySeat = emptyIdx;
+    roomRef = ref;
+
+    const players = JSON.parse(JSON.stringify(data.players));
+    players[mySeat].joined = true;
+    const allJoined = players.every(p => p.joined);
+
+    if (allJoined && !data.dealEventId) {
+      const hands = dealBalancedCards();
+      players.forEach((p, i) => { p.jokers = hands[i]; });
+      const logs = pushLog("4/4 oyuncu tamam! 8 kart dağıtıldı, yerleştirme başlıyor.", data.logs);
+      roomRef.update({
+        players,
+        phase: "place",
+        turn: 0,
+        dealEventId: Date.now(),
+        logs
+      });
+    } else {
+      roomRef.child(`players/${mySeat}/joined`).set(true);
+    }
+    enterRoom();
+  });
+}
+
+function enterRoom() {
+  document.getElementById("lobbyOverlay").classList.add("hidden");
+  document.getElementById("roomBadge").innerHTML = `Oda: ${roomId} — Sen: ${NAMES[mySeat]}<small>Kodu kopyalamak için tıkla</small>`;
+  roomRef.on("value", snap => {
+    if (!snap.exists()) return;
+    const prevTurn = state ? state.turn : -1;
+    state = snap.val();
+    if (!state.mines) state.mines = [];
+    if (!state.lastBomb) state.lastBomb = [];
+    if (!state.logs) state.logs = [];
+    if (!state.moveCount) state.moveCount = 0;
+    if (state.turn === mySeat && prevTurn !== mySeat) radarUsedThisTurn = false;
+    handleSyncEvents();
+    render();
+    syncDuelUI();
+  });
+  startDuelClockLoop();
+}
+
+function copyRoomCode() {
+  if (!roomId) return;
+  navigator.clipboard.writeText(roomId);
+  const el = document.getElementById("roomBadge");
+  el.innerHTML = `Kopyalandı: ${roomId} ✅<small>Arkadaşlarına gönder</small>`;
+  setTimeout(() => {
+    el.innerHTML = `Oda: ${roomId} — Sen: ${NAMES[mySeat]}<small>Kodu kopyalamak için tıkla</small>`;
+  }, 1500);
+}
+
+function pushLog(msg, existingLogs) {
+  const logs = [...(existingLogs || state.logs || [])];
+  logs.unshift(msg);
+  if (logs.length > 40) logs.pop();
+  return logs;
+}
+
+function setTheme(theme) {
+  if (theme === "light") {
+    document.body.classList.add("theme-light");
+    document.getElementById("btnLight").classList.add("theme-active");
+    document.getElementById("btnDark").classList.remove("theme-active");
+  } else {
+    document.body.classList.remove("theme-light");
+    document.getElementById("btnDark").classList.add("theme-active");
+    document.getElementById("btnLight").classList.remove("theme-active");
+  }
+}
+
+function addScore(player, amount) {
+  const currentRound = Math.floor((state.moveCount || 0) / 4);
+  const mult = (hasJoker(player, "double_pts") && currentRound < 4) ? 2 : 1;
+  player.score += amount * mult;
+  return amount * mult;
+}
+
+function applyDamage(target, attacker, dmg, players, mines, logs, elimEvent) {
+  if (hasJoker(target, "reflect") && attacker && attacker.alive && attacker.id !== target.id) {
+    target.jokers = target.jokers.filter(j => j !== "reflect");
+    attacker.hp = Math.max(0, (attacker.hp ?? MAX_HP) - dmg);
+    logs = pushLog(`🪞 ${target.name} hasarı yansıttı! ${attacker.name} -${dmg} Can aldı!`, logs);
+    if (attacker.hp <= 0) {
+      attacker.alive = false; attacker.king = null;
+      mines = mines.filter(m => m.owner !== attacker.id);
+      elimEvent = { id: (state.elimEvent?.id || 0) + 1, playerId: attacker.id };
+      logs = pushLog(`💥 ${attacker.name} kendi yansıyan hasarıyla ELENDİ!`, logs);
+    }
+    return { mines, logs, elimEvent, reflected: true };
+  }
+  target.hp = Math.max(0, (target.hp ?? MAX_HP) - dmg);
+  if (target.hp <= 0) {
+    target.alive = false; target.king = null;
+    mines = mines.filter(m => m.owner !== target.id);
+    if (attacker && attacker.id !== target.id) addScore(attacker, 9);
+    elimEvent = { id: (state.elimEvent?.id || 0) + 1, playerId: target.id };
+  }
+  return { mines, logs, elimEvent, reflected: false };
+}
+
+function createKingSVG(color, expr = "normal") {
+  const eyes = expr === "dead"
+    ? `<path d="M20.5 25.5L28.5 33.5M28.5 25.5L20.5 33.5" stroke="#111" stroke-width="3.2" stroke-linecap="round"/><path d="M35.5 25.5L43.5 33.5M43.5 25.5L35.5 33.5" stroke="#111" stroke-width="3.2" stroke-linecap="round"/>`
+    : `<g class="king-eye-group"><circle cx="24.5" cy="29.5" r="6" fill="#fff" stroke="#111" stroke-width="1.4"/><g class="king-pupil"><circle cx="24.5" cy="29.5" r="2.7" fill="#111"/><circle cx="23.4" cy="28.3" r="0.9" fill="#fff"/></g><circle cx="39.5" cy="29.5" r="6" fill="#fff" stroke="#111" stroke-width="1.4"/><g class="king-pupil"><circle cx="39.5" cy="29.5" r="2.7" fill="#111"/><circle cx="38.4" cy="28.3" r="0.9" fill="#fff"/></g></g>`;
+  return `<svg class="king-svg ${expr}" viewBox="0 0 64 64" fill="none"><path d="M32 6V17M26.5 11.5H37.5" stroke="#f5c542" stroke-width="4" stroke-linecap="round"/><path d="M16 50H48L44 38C48.5 34 52 28.5 49 23.5C46.5 19.5 40 20.5 36.5 24.5C35 20.5 33.5 17 32 17C30.5 17 29 20.5 27.5 24.5C24 20.5 17.5 19.5 15 23.5C12 28.5 15.5 34 20 38L16 50Z" fill="${color}" stroke="#f5c542" stroke-width="2.6" stroke-linejoin="round"/><path d="M22 36H42" stroke="#f5c542" stroke-width="2" stroke-linecap="round" opacity="0.85"/><rect x="13" y="50" width="38" height="7" rx="3" fill="${color}" stroke="#f5c542" stroke-width="2.4"/>${eyes}</svg>`;
+}
+
+function createMineSVG(color) {
+  return `<svg class="mine-svg" viewBox="0 0 40 40" fill="none"><line x1="6" y1="31" x2="34" y2="31" stroke="#111" stroke-width="3" stroke-linecap="round"/><circle cx="20" cy="18" r="10" fill="${color}" stroke="#fff" stroke-width="2.2"/><path d="M12 29C12 23 28 23 28 29Z" fill="${color}" stroke="#fff" stroke-width="1.8"/><circle class="mine-led" cx="20" cy="18" r="3" fill="#ff2a00" stroke="#fff6c2" stroke-width="1"/></svg>`;
+}
+
+function coordName(r, c) { return LETTERS[c] + (15 - r); }
+function inSpawn(pIdx, r, c) { const s = SPAWNS[pIdx]; return r >= s.r1 && r <= s.r2 && c >= s.c1 && c <= s.c2; }
+function getKingAt(r, c) { return state.players.find(p => p.alive && p.king && p.king.r === r && p.king.c === c); }
+
+function isKingVisibleToMe(targetPlayer) {
+  if (!targetPlayer.alive || !targetPlayer.king) return false;
+  if (targetPlayer.id === mySeat) return true;
+  if (state.duel && state.duel.phase === "showtime" && (targetPlayer.id === state.duel.whiteId || targetPlayer.id === state.duel.blackId)) return true;
+  if (mineBoomCellKey && targetPlayer.id === mineBoomVictimId) return true;
+  return false;
+}
+
+function handleSyncEvents() {
+  if (state.dealEventId && state.dealEventId !== lastDealId) {
+    lastDealId = state.dealEventId;
+    playDealAnimation(state.players[mySeat]?.jokers || []);
+  }
+  if (state.bombEventId && state.bombEventId !== lastBombId) {
+    lastBombId = state.bombEventId;
+    playExplosionSound();
+    const bw = document.getElementById("boardWrap");
+    bw.classList.remove("shake"); void bw.offsetWidth; bw.classList.add("shake");
+    if (state.lastBomb && state.lastBomb.length) spawnExplosionVFX(state.lastBomb[0].r, state.lastBomb[0].c);
+  }
+  if (state.mineBoomEvent && state.mineBoomEvent.id && state.mineBoomEvent.id !== lastMineBoomId) {
+    lastMineBoomId = state.mineBoomEvent.id;
+    playExplosionSound();
+    if (state.mineBoomEvent.ownerId === mySeat) {
+      mineBoomCellKey = `${state.mineBoomEvent.r},${state.mineBoomEvent.c}`;
+      mineBoomVictimId = state.mineBoomEvent.victimId;
+      const bw = document.getElementById("boardWrap");
+      bw.classList.remove("shake"); void bw.offsetWidth; bw.classList.add("shake");
+      render();
+      spawnExplosionVFX(state.mineBoomEvent.r, state.mineBoomEvent.c, "#ff7b00", "#fff6c2");
+      setTimeout(() => { mineBoomCellKey = null; mineBoomVictimId = -1; render(); }, 1300);
+    }
+  }
+  if (state.elimEvent && state.elimEvent.id && state.elimEvent.id !== lastElimId) {
+    lastElimId = state.elimEvent.id;
+    const victim = state.players[state.elimEvent.playerId];
+    if (victim) {
+      const ov = document.getElementById("elimOverlay");
+      const tx = document.getElementById("elimText");
+      tx.innerHTML = `<div style="width:92px;height:92px;margin:0 auto 10px;">${createKingSVG(victim.color, "dead")}</div>${victim.name.toLocaleUpperCase("tr-TR")} ELENDİ!`;
+      const svg = tx.querySelector("svg"); if (svg) { svg.style.width = "100%"; svg.style.height = "100%"; }
+      tx.style.textShadow = `0 0 24px ${victim.color}, 0 0 50px ${victim.color}, 0 6px 14px #000`;
+      tx.style.animation = "none"; void tx.offsetWidth;
+      tx.style.animation = "elimPop 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards";
+      ov.classList.add("open"); setTimeout(() => ov.classList.remove("open"), 2200);
+    }
+  }
+  if (state.duel && state.duel.phase === "showtime" && state.duel.id !== lastShowtimeId) {
+    lastShowtimeId = state.duel.id;
+    const ov = document.getElementById("showtimeOverlay");
+    document.getElementById("showtimeSub").textContent = `${NAMES[state.duel.whiteId]} (Beyaz) vs ${NAMES[state.duel.blackId]} (Siyah)`;
+    ov.classList.add("open");
+    setTimeout(() => {
+      ov.classList.remove("open");
+      if (mySeat === state.duel.whiteId && state.duel.phase === "showtime") {
+        roomRef.child("duel").update({ phase: "playing", fen: new Chess().fen(), updatedAt: Date.now() });
+      }
+    }, 2500);
+  }
+}
+
+function toggleMode(m) {
+  if (!state || state.phase !== "play" || state.turn !== mySeat || state.duel.active) return;
+  mode = (mode === m) ? "play" : m;
+  selectedPiece = (mode === "play") ? { type: "king" } : null;
+  render();
+}
+
+function resetGame() {
+  if (!roomRef) return;
+  finisherRunning = false;
+  radarUsedThisTurn = false;
+  const fresh = makeInitialState();
+  fresh.players.forEach((p, i) => p.joined = state.players[i].joined);
+  if (fresh.players.every(p => p.joined)) {
+    const hands = dealBalancedCards();
+    fresh.players.forEach((p, i) => p.jokers = hands[i]);
+    fresh.phase = "place";
+    fresh.dealEventId = Date.now();
+    fresh.logs = ["Oyun sıfırlandı! 4/4 oyuncu hazır, kartlar yeniden dağıtıldı."];
+  }
+  roomRef.set(fresh);
+}
+
+function commitNextTurn(updates) {
+  const aliveList = updates.players.filter(p => p.alive);
+  if (aliveList.length <= 1) {
+    updates.phase = "over";
+    updates.logs = pushLog(`OYUN BİTTİ! Kazanan: ${aliveList[0] ? aliveList[0].name : "Yok"}!`, updates.logs);
+  } else {
+    let next = state.turn;
+    do { next = (next + 1) % 4; } while (!updates.players[next].alive);
+    updates.turn = next;
+  }
+  updates.moveCount = (state.moveCount || 0) + 1;
+  mode = "play";
+  selectedPiece = null;
+  roomRef.update(updates);
+}
+
+function removeMineGroup(mines, hitMine) {
+  if (hitMine.groupId) return mines.filter(m => m.groupId !== hitMine.groupId);
+  return mines.filter(m => !(m.owner === hitMine.owner && m.r === hitMine.r && m.c === hitMine.c));
+}
+
+function handleCellClick(r, c) {
+  if (!state || state.phase === "waiting" || state.phase === "over" || state.duel.active || state.turn !== mySeat) return;
+  const players = JSON.parse(JSON.stringify(state.players));
+  const mines = JSON.parse(JSON.stringify(state.mines));
+  const p = players[mySeat];
+
+  if (state.phase === "place") {
+    if (!inSpawn(mySeat, r, c)) return;
+    p.king = { r, c };
+    playStepSound();
+    const logs = pushLog(`${p.name} şahını gizlice yerleştirdi.`);
+    const nextPhase = mySeat === 3 ? "play" : "place";
+    const nextTurn = mySeat === 3 ? 0 : mySeat + 1;
+    roomRef.update({ players, phase: nextPhase, turn: nextTurn, logs });
+    return;
+  }
+
+  // RADAR (her turda 1 kez, sıra harcamaz!)
+  if (mode === "radar") {
+    const r1 = Math.max(0, r - 1), r2 = Math.min(SIZE - 1, r + 1);
+    const c1 = Math.max(0, c - 1), c2 = Math.min(SIZE - 1, c + 1);
+    const kingsFound = players.filter(op => op.alive && op.id !== mySeat && op.king && op.king.r >= r1 && op.king.r <= r2 && op.king.c >= c1 && op.king.c <= c2).length;
+    const minesFound = mines.filter(m => m.owner !== mySeat && m.r >= r1 && m.r <= r2 && m.c >= c1 && m.c <= c2).length;
+    radarUsedThisTurn = true;
+    mode = "play"; selectedPiece = { type: "king" };
+    alert(`📡 RADAR SONUCU (${coordName(r, c)} 3×3 alanı):\n• Rakip Şah: ${kingsFound}\n• Rakip Mayın: ${minesFound}`);
+    render();
+    return;
+  }
+
+  // MAYIN (-1)
+  if (mode === "mine") {
+    const myGroupCount = countActiveMineGroups(mines, mySeat);
+    if (p.score < 1 || !p.king || myGroupCount >= MAX_MINES) return;
+    const dr = Math.abs(r - p.king.r), dc = Math.abs(c - p.king.c);
+    if ((dr === 0 && dc === 0) || dr > 1 || dc > 1) return;
+    if (mines.some(m => m.owner === mySeat && m.r === r && m.c === c)) return;
+    p.score -= 1;
+    const isMega = hasJoker(p, "mega_mine");
+    const dmg = isMega ? 6 : 3;
+    const groupId = `${mySeat}_${Date.now()}`;
+    mines.push({ owner: mySeat, r, c, dmg, groupId });
+    if (isMega) {
+      const c2 = (c + 1 < SIZE) ? c + 1 : c - 1;
+      if (!mines.some(m => m.owner === mySeat && m.r === r && m.c === c2)) {
+        mines.push({ owner: mySeat, r, c: c2, dmg, groupId });
+      }
+    }
+    playMinePlantSound();
+    spawnFloatingText(r, c, isMega ? "MEGA -1" : "-1", "#ff9d00");
+    const logs = pushLog(`${p.name} bir yere gizli MAYIN bıraktı. (-1)`, state.logs);
+    commitNextTurn({ players, mines, logs });
+    return;
+  }
+
+  // NUKE (-3)
+  if (mode === "nuke") {
+    if (p.score < 3) return;
+    const isMegaNuke = hasJoker(p, "mega_nuke");
+    const span = isMegaNuke ? 2 : 1;
+    r = Math.min(r, SIZE - span - 1);
+    c = Math.min(c, SIZE - span - 1);
+    p.score -= 3;
+    spawnFloatingText(r, c, isMegaNuke ? "MEGA -3" : "-3", "#ff4d4d");
+    const lastBomb = [];
+    let logs = state.logs, elimEvent = state.elimEvent, filteredMines = mines, hitAny = false;
+    for (let rr = r; rr <= r + span; rr++) {
+      for (let cc = c; cc <= c + span; cc++) {
+        lastBomb.push({ r: rr, c: cc });
+        const k = players.find(op => op.alive && op.id !== mySeat && op.king && op.king.r === rr && op.king.c === cc);
+        if (k) {
+          hitAny = true;
+          if (hasJoker(k, "iron_dome")) {
+            logs = pushLog(`🧱 ${k.name} Demir Kubbe sayesinde NUKE'tan hasar almadı!`, logs);
+          } else {
+            const res = applyDamage(k, p, 6, players, filteredMines, logs, elimEvent);
+            filteredMines = res.mines; logs = res.logs; elimEvent = res.elimEvent;
+            if (!res.reflected) {
+              logs = pushLog(k.alive ? `${p.name}, ${k.name} şahını NUKE ile vurdu! (-6 Can, Kalan: ${k.hp})` : `${p.name}, ${k.name} şahını NUKE ile eledi!`, logs);
+            }
+          }
+        }
+      }
+    }
+    if (!hitAny) logs = pushLog(`${p.name}, ${coordName(r, c)} bölgesine NUKE attı — ISKA!`, logs);
+    commitNextTurn({ players, mines: filteredMines, lastBomb, bombEventId: (state.bombEventId || 0) + 1, logs, elimEvent });
+    return;
+  }
+
+  // ŞAH HAREKETİ
+  const clickedKing = players.find(op => op.alive && op.king && op.king.r === r && op.king.c === c);
+  if (clickedKing && clickedKing.id === mySeat) { selectedPiece = { type: "king" }; render(); return; }
+  if (!selectedPiece) selectedPiece = { type: "king" };
+
+  if (selectedPiece.type === "king" && p.king) {
+    const dr = Math.abs(r - p.king.r), dc = Math.abs(c - p.king.c);
+    if ((dr === 0 && dc === 0) || dr > 1 || dc > 1) return;
+    if (mines.some(m => m.owner === mySeat && m.r === r && m.c === c)) return;
+
+    const prevPos = { ...p.king };
+    p.king = { r, c };
+    const gained = addScore(p, 1);
+    playStepSound();
+    spawnFloatingText(r, c, `+${gained}`, gained > 1 ? "#2ecc71" : "#f5c542");
+
+    let filteredMines = mines;
+    let logs = pushLog(`${p.name} şahını oynattı. (+${gained})`, state.logs);
+    let mineBoomEvent = state.mineBoomEvent;
+    let elimEvent = state.elimEvent;
+
+    const hitMine = mines.find(m => m.owner !== mySeat && m.r === r && m.c === c);
+    if (hitMine) {
+      const dmg = hitMine.dmg || 3;
+      filteredMines = removeMineGroup(mines, hitMine);
+      mineBoomEvent = { id: (state.mineBoomEvent?.id || 0) + 1, ownerId: hitMine.owner, victimId: mySeat, r, c };
+      const ownerP = players[hitMine.owner];
+      const res = applyDamage(p, ownerP, dmg, players, filteredMines, logs, elimEvent);
+      filteredMines = res.mines; logs = res.logs; elimEvent = res.elimEvent;
+      if (!res.reflected) {
+        spawnFloatingText(r, c, `-${dmg} CAN`, "#ff4d4d");
+        logs = pushLog(p.alive ? `💥 Bir mayın patladı! (-${dmg} Can)` : `💥 ${p.name} mayına bastı ve ELENDİ!`, logs);
+      }
+      if (!p.alive) {
+        commitNextTurn({ players, mines: filteredMines, mineBoomEvent, logs, elimEvent });
+        return;
+      }
+    }
+
+    const adj = players.find(op => op.alive && op.id !== mySeat && op.king && Math.abs(op.king.r - p.king.r) <= 1 && Math.abs(op.king.c - p.king.c) <= 1);
+    if (adj) {
+      roomRef.update({
+        players, mines: filteredMines, mineBoomEvent, elimEvent,
+        logs: pushLog(`🔥 SHOWTIME! ${p.name} vs ${adj.name}!`, logs),
+        duel: { active: true, phase: "showtime", id: (state.duel?.id || 0) + 1, whiteId: mySeat, blackId: adj.id, prevPos, fen: null, whiteTime: 60, blackTime: 60, firstMoveTime: 15, firstMoveDone: false, lastMove: null, doubleMoveActive: false, updatedAt: Date.now() }
+      });
+      return;
+    }
+    commitNextTurn({ players, mines: filteredMines, mineBoomEvent, elimEvent, logs });
+  }
+}
+
+/* --- BULLET DÜELLO KARTLARI --- */
+function activateDoubleMove() {
+  if (!isMyDuelTurn() || !state.duel.active) return;
+  const players = JSON.parse(JSON.stringify(state.players));
+  const me = players[mySeat];
+  if (!hasJoker(me, "double_move")) return;
+  me.jokers = me.jokers.filter(j => j !== "double_move");
+  roomRef.update({
+    players,
+    "duel/doubleMoveActive": true,
+    logs: pushLog(`⚡ ${me.name} düelloda ÇİFTE HAMLE aktif etti!`, state.logs)
+  });
+}
+
+function activateForceDraw() {
+  if (!state.duel.active || finisherRunning) return;
+  const players = JSON.parse(JSON.stringify(state.players));
+  const me = players[mySeat];
+  if (!hasJoker(me, "force_draw")) return;
+  me.jokers = me.jokers.filter(j => j !== "force_draw");
+  roomRef.update({ players }).then(() => {
+    finishDuelOnline(null, null, "Zorunlu Beraberlik kartı ile");
+  });
+}
+
+function pushKingAway(player, otherKingPos, dist, players) {
+  if (!player.king || !otherKingPos) return;
+  let dr = Math.sign(player.king.r - otherKingPos.r);
+  let dc = Math.sign(player.king.c - otherKingPos.c);
+  if (dr === 0 && dc === 0) dr = 1;
+  const targetR = Math.max(0, Math.min(SIZE - 1, player.king.r + dr * dist));
+  const targetC = Math.max(0, Math.min(SIZE - 1, player.king.c + dc * dist));
+  const occupied = players.some(op => op.alive && op.id !== player.id && op.king && op.king.r === targetR && op.king.c === targetC);
+  if (!occupied) player.king = { r: targetR, c: targetC };
+}
+
+function finishDuelOnline(winnerId, loserId, reason) {
+  const players = JSON.parse(JSON.stringify(state.players));
+  let mines = JSON.parse(JSON.stringify(state.mines));
+  let logs = state.logs, elimEvent = state.elimEvent;
+  let mineBoomEvent = state.mineBoomEvent;
+
+  if (winnerId === null) {
+    const p1 = players[state.duel.whiteId], p2 = players[state.duel.blackId];
+    const p1Pos = p1.king ? { ...p1.king } : null, p2Pos = p2.king ? { ...p2.king } : null;
+    pushKingAway(p1, p2Pos, 2, players);
+    pushKingAway(p2, p1Pos, 2, players);
+
+    [p1, p2].forEach(pl => {
+      pl.hp = Math.max(0, (pl.hp ?? MAX_HP) - 1);
+      if (pl.hp <= 0) {
+        pl.alive = false; pl.king = null;
+        mines = mines.filter(m => m.owner !== pl.id);
+        elimEvent = { id: (state.elimEvent?.id || 0) + 1, playerId: pl.id };
+        logs = pushLog(`💥 ${pl.name} düello beraberliğinde ELENDİ! (-1 Can)`, logs);
+        return;
+      }
+      if (pl.king) {
+        const hitMine = mines.find(m => m.owner !== pl.id && m.r === pl.king.r && m.c === pl.king.c);
+        if (hitMine) {
+          const dmg = hitMine.dmg || 3;
+          mines = removeMineGroup(mines, hitMine);
+          mineBoomEvent = { id: (mineBoomEvent?.id || 0) + 1, ownerId: hitMine.owner, victimId: pl.id, r: pl.king.r, c: pl.king.c };
+          const ownerP = players[hitMine.owner];
+          const res = applyDamage(pl, ownerP, dmg, players, mines, logs, elimEvent);
+          mines = res.mines; logs = res.logs; elimEvent = res.elimEvent;
+          if (!res.reflected) {
+            logs = pushLog(pl.alive ? `💥 ${pl.name} savrulup mayına düştü! (-${dmg} Can)` : `💥 ${pl.name} savrulup mayında ELENDİ!`, logs);
+          }
+        }
+      }
+    });
+    if (p1.alive && p2.alive) logs = pushLog(`🤝 Düello berabere (${reason})! İki şah da 2 kare savruldu ve -1 can kaybetti.`, logs);
+  } else {
+    players[loserId].alive = false; players[loserId].king = null;
+    mines = mines.filter(m => m.owner !== loserId);
+    const gained = addScore(players[winnerId], 9);
+    elimEvent = { id: (state.elimEvent?.id || 0) + 1, playerId: loserId };
+    logs = pushLog(`${NAMES[winnerId]}, ${NAMES[loserId]} şahını düelloda (${reason}) yendi! (+${gained})`, logs);
+  }
+  commitNextTurn({ players, mines, mineBoomEvent, logs, elimEvent, duel: { ...state.duel, active: false, phase: "none" } });
+}
+
+function syncDuelUI() {
+  const ov = document.getElementById("duelOverlay");
+  if (!state.duel || !state.duel.active || state.duel.phase !== "playing") { ov.classList.remove("open"); return; }
+  ov.classList.add("open");
+  duelChess = new Chess(state.duel.fen || undefined);
+  document.getElementById("duelWhiteName").textContent = `${NAMES[state.duel.whiteId]} (Beyaz)`;
+  document.getElementById("duelBlackName").textContent = `${NAMES[state.duel.blackId]} (Siyah)`;
+  renderDuelBoard();
+}
+
+function formatClock(sec) {
+  const s = Math.max(0, sec);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
+function playDuelFinisher(attackerSq, kingSq, loserId, onDone) {
+  if (finisherRunning) return;
+  finisherRunning = true;
+  const dim = document.getElementById("finisherDim"); dim.classList.add("open");
+  const boardEl = document.getElementById("duelBoard");
+  const attackerEl = attackerSq ? boardEl.querySelector(`.d-cell[data-sq="${attackerSq}"]`) : null;
+  const kingEl = kingSq ? boardEl.querySelector(`.d-cell[data-sq="${kingSq}"]`) : null;
+  if (attackerEl && kingEl) {
+    const aRect = attackerEl.getBoundingClientRect(), kRect = kingEl.getBoundingClientRect();
+    const pieceObj = duelChess ? duelChess.get(attackerSq) : null;
+    if (pieceObj) {
+      let mover;
+      if (pieceObj.type === "k") {
+        const pid = pieceObj.color === "w" ? state.duel.whiteId : state.duel.blackId;
+        mover = document.createElement("div"); mover.className = "dragging-piece";
+        mover.innerHTML = createKingSVG(COLORS[pid], "normal");
+        const svg = mover.querySelector("svg"); if (svg) { svg.style.width = "100%"; svg.style.height = "100%"; }
+      } else { mover = document.createElement("img"); mover.src = pieceImgUrl(pieceObj.color, pieceObj.type); mover.className = "dragging-piece"; }
+      mover.style.width = `${aRect.width * 0.95}px`; mover.style.height = `${aRect.height * 0.95}px`;
+      mover.style.left = `${aRect.left + aRect.width / 2}px`; mover.style.top = `${aRect.top + aRect.height / 2}px`;
+      mover.style.transition = "left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.32s cubic-bezier(0.2, 0.8, 0.2, 1)";
+      document.body.appendChild(mover);
+      requestAnimationFrame(() => { mover.style.left = `${kRect.left + kRect.width / 2}px`; mover.style.top = `${kRect.top + kRect.height / 2}px`; });
+      setTimeout(() => mover.remove(), 420);
+    }
+  }
+  setTimeout(() => {
+    playExplosionSound();
+    const splat = document.createElement("div"); splat.className = "splat-king";
+    splat.innerHTML = createKingSVG(COLORS[loserId], "shocked");
+    const svg = splat.querySelector("svg"); if (svg) { svg.style.width = "100%"; svg.style.height = "100%"; }
+    document.body.appendChild(splat);
+    setTimeout(() => { splat.remove(); dim.classList.remove("open"); finisherRunning = false; if (onDone) onDone(); }, 2600);
+  }, 300);
+}
+
+function startDuelClockLoop() {
+  if (duelTimer) clearInterval(duelTimer);
+  duelTimer = setInterval(() => {
+    if (!state || !state.duel || !state.duel.active || state.duel.phase !== "playing" || !duelChess || finisherRunning) return;
+    const elapsed = (Date.now() - state.duel.updatedAt) / 1000;
+    const wEl = document.getElementById("duelWhiteTime"), bEl = document.getElementById("duelBlackTime");
+    const banner = document.getElementById("firstMoveBanner");
+    if (!state.duel.firstMoveDone) {
+      const rem15 = Math.max(0, state.duel.firstMoveTime - elapsed);
+      banner.classList.add("show"); document.getElementById("firstMoveTimer").textContent = Math.ceil(rem15);
+      wEl.textContent = formatClock(state.duel.whiteTime); bEl.textContent = formatClock(state.duel.blackTime);
+      if (rem15 <= 0 && mySeat === state.duel.blackId) {
+        playDuelFinisher(null, findKingSq("w"), state.duel.whiteId, () => finishDuelOnline(state.duel.blackId, state.duel.whiteId, "ilk hamle süresi (15s) dolduğu için"));
+      }
+      return;
+    }
+    banner.classList.remove("show");
+    const wTurn = duelChess.turn() === "w";
+    const wTime = wTurn ? state.duel.whiteTime - elapsed : state.duel.whiteTime;
+    const bTime = !wTurn ? state.duel.blackTime - elapsed : state.duel.blackTime;
+    wEl.textContent = formatClock(wTime); bEl.textContent = formatClock(bTime);
+    wEl.className = `lichess-clock ${wTurn ? (wTime < 10 ? "low" : "running") : ""}`;
+    bEl.className = `lichess-clock ${!wTurn ? (bTime < 10 ? "low" : "running") : ""}`;
+    if (wTime <= 0 && mySeat === state.duel.blackId) playDuelFinisher(state.duel.lastMove?.to || null, findKingSq("w"), state.duel.whiteId, () => finishDuelOnline(state.duel.blackId, state.duel.whiteId, "süre bitimiyle"));
+    if (bTime <= 0 && mySeat === state.duel.whiteId) playDuelFinisher(state.duel.lastMove?.to || null, findKingSq("b"), state.duel.blackId, () => finishDuelOnline(state.duel.whiteId, state.duel.blackId, "süre bitimiyle"));
+  }, 100);
+}
+
+function isMyDuelTurn() {
+  if (!state.duel || !duelChess || finisherRunning) return false;
+  return (duelChess.turn() === "w" && mySeat === state.duel.whiteId) || (duelChess.turn() === "b" && mySeat === state.duel.blackId);
+}
+
+function executeDuelMove(from, to) {
+  if (!isMyDuelTurn()) return false;
+  const move = duelChess.move({ from, to, promotion: "q" });
+  if (!move) return false;
+  playStepSound();
+  const elapsed = (Date.now() - state.duel.updatedAt) / 1000;
+  let wTime = state.duel.whiteTime, bTime = state.duel.blackTime;
+  if (state.duel.firstMoveDone) { if (move.color === "w") wTime = Math.max(0, wTime - elapsed); else bTime = Math.max(0, bTime - elapsed); }
+  if (duelChess.in_checkmate()) {
+    const winner = move.color === "w" ? state.duel.whiteId : state.duel.blackId;
+    const loser = move.color === "w" ? state.duel.blackId : state.duel.whiteId;
+    renderDuelBoard();
+    playDuelFinisher(move.to, findKingSq(move.color === "w" ? "b" : "w"), loser, () => finishDuelOnline(winner, loser, "Şah Mat ile"));
+    return true;
+  }
+  if (duelChess.in_draw() || duelChess.in_stalemate() || duelChess.in_threefold_repetition() || duelChess.insufficient_material()) {
+    finishDuelOnline(null, null, "beraberlik"); return true;
+  }
+  let nextFen = duelChess.fen();
+  let dmActive = state.duel.doubleMoveActive;
+  if (dmActive && !duelChess.in_check()) {
+    const parts = nextFen.split(" "); parts[1] = move.color; parts[3] = "-";
+    nextFen = parts.join(" "); dmActive = false;
+  } else if (dmActive && duelChess.in_check()) {
+    dmActive = false;
+  }
+  duelSelected = null;
+  roomRef.child("duel").update({ fen: nextFen, whiteTime: wTime, blackTime: bTime, firstMoveDone: true, doubleMoveActive: dmActive, lastMove: { from: move.from, to: move.to }, updatedAt: Date.now() });
+  return true;
+}
+
+function getSquareFromPoint(x, y) { const el = document.elementFromPoint(x, y); const cell = el ? el.closest(".d-cell") : null; return cell ? cell.dataset.sq : null; }
+function onPiecePointerDown(e, sq) {
+  if (!isMyDuelTurn()) return;
+  const piece = duelChess.get(sq);
+  if (duelSelected && duelSelected !== sq) { if (executeDuelMove(duelSelected, sq)) return; }
+  if (!piece || piece.color !== duelChess.turn()) { duelSelected = null; renderDuelBoard(); return; }
+  duelSelected = sq; renderDuelBoard();
+  const cell = document.querySelector(`.d-cell[data-sq="${sq}"]`), rect = cell.getBoundingClientRect();
+  let ghost;
+  if (piece.type === "k") {
+    const pid = piece.color === "w" ? state.duel.whiteId : state.duel.blackId;
+    ghost = document.createElement("div"); ghost.className = "dragging-piece";
+    ghost.innerHTML = createKingSVG(COLORS[pid], "normal");
+    const svg = ghost.querySelector("svg"); if (svg) { svg.style.width = "100%"; svg.style.height = "100%"; }
+  } else { ghost = document.createElement("img"); ghost.src = pieceImgUrl(piece.color, piece.type); ghost.className = "dragging-piece"; }
+  ghost.style.width = `${rect.width * 0.92}px`; ghost.style.height = `${rect.height * 0.92}px`;
+  ghost.style.left = `${e.clientX}px`; ghost.style.top = `${e.clientY}px`;
+  document.body.appendChild(ghost); dragState = { from: sq, ghost };
+  window.addEventListener("pointermove", onPointerMove); window.addEventListener("pointerup", onPointerUp);
+}
+function onPointerMove(e) { if (dragState) { dragState.ghost.style.left = `${e.clientX}px`; dragState.ghost.style.top = `${e.clientY}px`; } }
+function onPointerUp(e) {
+  window.removeEventListener("pointermove", onPointerMove); window.removeEventListener("pointerup", onPointerUp);
+  if (!dragState) return;
+  const { from, ghost } = dragState; ghost.remove(); dragState = null;
+  const targetSq = getSquareFromPoint(e.clientX, e.clientY);
+  if (targetSq && targetSq !== from) executeDuelMove(from, targetSq); else renderDuelBoard();
+}
+function findKingSq(colorChar) {
+  const b = duelChess.board(), files = "abcdefgh";
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (b[r][c] && b[r][c].type === "k" && b[r][c].color === colorChar) return files[c] + (8 - r);
+  return null;
+}
+function renderDuelBoard() {
+  const board = document.getElementById("duelBoard"); board.innerHTML = "";
+  const files = "abcdefgh", legal = duelSelected ? duelChess.moves({ square: duelSelected, verbose: true }) : [];
+  const checkSq = duelChess.in_check() ? findKingSq(duelChess.turn()) : null, lastMove = state.duel.lastMove;
+  for (let r = 8; r >= 1; r--) for (let f = 0; f < 8; f++) {
+    const sq = files[f] + r, cell = document.createElement("div");
+    cell.className = `d-cell ${(r + f) % 2 === 1 ? "light" : "dark"}`; cell.dataset.sq = sq;
+    if (lastMove && (lastMove.from === sq || lastMove.to === sq)) cell.classList.add("last-move");
+    if (duelSelected === sq) cell.classList.add("d-selected");
+    if (checkSq === sq) cell.classList.add("in-check");
+    const lm = legal.find(m => m.to === sq); if (lm) cell.classList.add(lm.captured ? "d-capture" : "d-target");
+    if (f === 7) { const rk = document.createElement("span"); rk.className = "d-coord-rank"; rk.textContent = r; cell.appendChild(rk); }
+    if (r === 1) { const fl = document.createElement("span"); fl.className = "d-coord-file"; fl.textContent = files[f]; cell.appendChild(fl); }
+    const p = duelChess.get(sq);
+    if (p) {
+      if (p.type === "k") {
+        const pid = p.color === "w" ? state.duel.whiteId : state.duel.blackId;
+        const wrap = document.createElement("div"); wrap.className = "d-piece-img";
+        wrap.style.display = "flex"; wrap.style.alignItems = "center"; wrap.style.justifyContent = "center";
+        wrap.innerHTML = createKingSVG(COLORS[pid], checkSq === sq ? "shocked" : "normal");
+        const svg = wrap.querySelector("svg"); if (svg) { svg.style.width = "100%"; svg.style.height = "100%"; }
+        cell.appendChild(wrap);
+      } else {
+        const img = document.createElement("img"); img.className = "d-piece-img"; img.src = pieceImgUrl(p.color, p.type); img.draggable = false; cell.appendChild(img);
+      }
+    }
+    cell.onpointerdown = (e) => onPiecePointerDown(e, sq); board.appendChild(cell);
+  }
+  const tp = duelChess.turn() === "w" ? NAMES[state.duel.whiteId] : NAMES[state.duel.blackId];
+  document.getElementById("duelStatus").textContent = `Sıra: ${tp}${duelChess.in_check() ? " (ŞAH!)" : ""}`;
+  const isParticipant = mySeat === state.duel.whiteId || mySeat === state.duel.blackId;
+  document.getElementById("btnDuelDoubleMove").style.display = (isMyDuelTurn() && hasJoker(state.players[mySeat], "double_move") && !state.duel.doubleMoveActive) ? "block" : "none";
+  document.getElementById("btnDuelForceDraw").style.display = (isParticipant && hasJoker(state.players[mySeat], "force_draw")) ? "block" : "none";
+}
+
+function render() {
+  if (!state) return;
+  const board = document.getElementById("board"); board.innerHTML = "";
+  const activeP = state.players[state.turn];
+  const isMyTurn = state.turn === mySeat && state.phase !== "waiting" && state.phase !== "over" && !state.duel.active;
+  const showSpawns = state.phase === "waiting" || state.phase === "place" || (state.moveCount || 0) < 4;
+  const myMineGroupCount = countActiveMineGroups(state.mines, mySeat);
+  const myPl = state.players[mySeat];
+
+  if (isMyTurn && state.phase === "play" && mode === "play" && !selectedPiece) selectedPiece = { type: "king" };
+
+  for (let r = 0; r < SIZE; r++) {
+    const lbl = document.createElement("div"); lbl.className = "coord"; lbl.textContent = 15 - r; board.appendChild(lbl);
+    for (let c = 0; c < SIZE; c++) {
+      const cell = document.createElement("div");
+      const key = `${r},${c}`;
+      cell.className = `cell ${(r + c) % 2 === 0 ? "light" : "dark"}`;
+      if (showSpawns) for (let i = 0; i < 4; i++) if (inSpawn(i, r, c)) cell.classList.add(`spawn-${i}`);
+      if (state.lastBomb.some(b => b.r === r && b.c === c)) cell.classList.add("bombed-mark");
+      if (mineBoomCellKey === key) cell.classList.add("exploding");
+
+      if (isMyTurn && state.phase === "play" && activeP.king) {
+        const dr = Math.abs(r - activeP.king.r), dc = Math.abs(c - activeP.king.c);
+        const isAdj = dr <= 1 && dc <= 1 && !(dr === 0 && dc === 0);
+        const hasMyMine = state.mines.some(m => m.owner === mySeat && m.r === r && m.c === c);
+        if (mode === "play" && selectedPiece && selectedPiece.type === "king" && isAdj && !hasMyMine) cell.classList.add("valid-move");
+        else if (mode === "mine" && isAdj && !hasMyMine && myMineGroupCount < MAX_MINES) cell.classList.add("mine-target");
+      }
+
+      const myMine = state.mines.find(m => m.owner === mySeat && m.r === r && m.c === c);
+      if (myMine) { const mWrap = document.createElement("div"); mWrap.innerHTML = createMineSVG(COLORS[mySeat]); cell.appendChild(mWrap); }
+
+      const k = getKingAt(r, c);
+      if (k && isKingVisibleToMe(k)) {
+        const isShocked = mineBoomCellKey && k.id === mineBoomVictimId;
+        const kWrap = document.createElement("div"); kWrap.innerHTML = createKingSVG(k.color, isShocked ? "shocked" : "normal"); cell.appendChild(kWrap);
+        if (k.id === mySeat && selectedPiece && selectedPiece.type === "king" && mode === "play") cell.classList.add("selected");
+      }
+
+      cell.onmouseenter = () => {
+        if (!isMyTurn || state.phase !== "play") return;
+        document.querySelectorAll(".bomb-preview, .radar-preview").forEach(el => { el.classList.remove("bomb-preview"); el.classList.remove("radar-preview"); });
+        if (mode === "nuke") {
+          const span = hasJoker(myPl, "mega_nuke") ? 2 : 1;
+          const br = Math.min(r, SIZE - span - 1), bc = Math.min(c, SIZE - span - 1);
+          for (let rr = br; rr <= br + span; rr++) for (let cc = bc; cc <= bc + span; cc++) {
+            const t = document.querySelector(`[data-r="${rr}"][data-c="${cc}"]`); if (t) t.classList.add("bomb-preview");
+          }
+        } else if (mode === "radar") {
+          for (let rr = Math.max(0, r - 1); rr <= Math.min(SIZE - 1, r + 1); rr++) for (let cc = Math.max(0, c - 1); cc <= Math.min(SIZE - 1, c + 1); cc++) {
+            const t = document.querySelector(`[data-r="${rr}"][data-c="${cc}"]`); if (t) t.classList.add("radar-preview");
+          }
+        }
+      };
+      cell.dataset.r = r; cell.dataset.c = c; cell.onclick = () => handleCellClick(r, c); board.appendChild(cell);
+    }
+  }
+  board.appendChild(document.createElement("div"));
+  for (let c = 0; c < SIZE; c++) { const lbl = document.createElement("div"); lbl.className = "coord"; lbl.textContent = LETTERS[c]; board.appendChild(lbl); }
+
+  const joinedCount = state.players.filter(p => p.joined).length;
+  const statusEl = document.getElementById("status");
+  statusEl.className = isMyTurn ? "status-pill my-turn" : "status-pill";
+  if (state.phase === "waiting") statusEl.textContent = `Oyuncular bekleniyor... (${joinedCount}/4)`;
+  else if (state.phase === "place") statusEl.textContent = isMyTurn ? "SENİN SIRAN: 3×3 alanına şahını koy" : `Yerleştirme bekleniyor: ${activeP.name}`;
+  else if (state.phase === "play") statusEl.textContent = isMyTurn ? `SENİN SIRAN — ${activeP.score} Puan` : `Sıra: ${activeP.name}`;
+  else statusEl.textContent = "Oyun Bitti!";
+
+  const pWrap = document.getElementById("players"); pWrap.innerHTML = "";
+  state.players.forEach(pl => {
+    const hp = pl.hp ?? MAX_HP, pct = Math.max(0, Math.min(100, (hp / MAX_HP) * 100));
+    const hpCls = pct <= 33 ? "low" : pct <= 66 ? "mid" : "";
+    const div = document.createElement("div");
+    div.className = `p-card ${pl.id === state.turn && state.phase !== "over" && state.phase !== "waiting" ? "active" : ""} ${!pl.alive ? "dead" : ""}`;
+    div.innerHTML = `<span class="dot" style="background:${pl.color}; color:${pl.color}"></span><b>${pl.name}${pl.id === mySeat ? " (Sen)" : ""}</b><br>Puan: ${pl.score} ${!pl.joined ? "(Bekliyor)" : pl.alive ? "" : "(Elendi)"}<div class="hp-bar-wrap"><div class="hp-bar-fill ${hpCls}" style="width:${pct}%"></div></div><span class="hp-text">❤️ ${hp}/${MAX_HP}</span>`;
+    pWrap.appendChild(div);
+  });
+
+  const jWrap = document.getElementById("jokerSlots"); jWrap.innerHTML = "";
+  (myPl?.jokers || []).forEach(jId => {
+    const def = JOKERS.find(x => x.id === jId) || { name: jId, desc: "" };
+    const b = document.createElement("button");
+    b.className = `joker-card-btn ${mode === "radar" && jId === "radar" ? "active-joker" : ""}`;
+    b.textContent = def.name; b.title = def.desc;
+    if (jId === "radar") {
+      b.disabled = !isMyTurn || state.phase !== "play" || radarUsedThisTurn;
+      b.onclick = () => { mode = (mode === "radar" ? "play" : "radar"); render(); };
+    } else {
+      b.disabled = false;
+      b.onclick = () => alert(`${def.name}\n\n${def.desc}`);
+    }
+    jWrap.appendChild(b);
+  });
+
+  document.getElementById("log").innerHTML = (state.logs || []).map(l => `<div>${l}</div>`).join("");
+  document.getElementById("btnMine").className = `mine-btn ${mode === "mine" ? "active-mode" : ""}`;
+  document.getElementById("btnMine").textContent = `MAYIN (-1) [${myMineGroupCount}/${MAX_MINES}]`;
+  document.getElementById("btnNuke").className = `nuke-btn ${mode === "nuke" ? "active-mode" : ""}`;
+  document.getElementById("btnMine").disabled = !isMyTurn || state.phase !== "play" || activeP.score < 1 || myMineGroupCount >= MAX_MINES;
+  document.getElementById("btnNuke").disabled = !isMyTurn || state.phase !== "play" || activeP.score < 3;
+}
+</script>
+</body>
+</html>

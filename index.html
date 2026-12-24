@@ -68,17 +68,40 @@
   .lobby-overlay.hidden { display: none; }
   .lobby-card {
     background: #171b27; border: 1px solid rgba(255,255,255,0.12); border-radius: 18px;
-    padding: 28px; width: 100%; max-width: 390px; display: flex; flex-direction: column; gap: 14px;
+    padding: 26px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px;
     box-shadow: 0 25px 60px rgba(0,0,0,0.7); text-align: center;
   }
   .lobby-card h2 { margin: 0; color: var(--gold); font-size: 22px; }
   .lobby-card input {
-    padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18);
-    background: #0d1018; color: #fff; font-size: 16px; text-align: center;
+    padding: 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18);
+    background: #0d1018; color: #fff; font-size: 15px; text-align: center;
     font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
   }
-  .lobby-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .lobby-err { color: #ff6b6b; font-size: 13px; min-height: 18px; font-weight: 600; }
+  .lobby-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .quick-match-btn {
+    width: 100%; padding: 12px; font-size: 14px; font-weight: 900; border-radius: 10px;
+    background: linear-gradient(135deg, #f5c542, #ff9d00); color: #111; border: none;
+    cursor: pointer; box-shadow: 0 6px 18px rgba(245,197,66,0.3);
+  }
+  .quick-match-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
+  .open-rooms-box {
+    background: #0d1018; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px;
+    padding: 10px; max-height: 150px; overflow-y: auto; text-align: left;
+  }
+  .open-rooms-title {
+    font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.6px; margin-bottom: 6px; display: flex; justify-content: space-between;
+  }
+  .open-room-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 9px; border-radius: 8px; background: rgba(255,255,255,0.05);
+    margin-bottom: 5px; font-size: 12.5px;
+  }
+  .open-room-item b { color: var(--gold); letter-spacing: 1px; }
+  .open-room-item button {
+    padding: 5px 10px; font-size: 11.5px; background: #27ae60; color: #fff; border: none; border-radius: 6px;
+  }
+  .lobby-err { color: #ff6b6b; font-size: 13px; min-height: 16px; font-weight: 600; }
 
   .room-badge {
     background: rgba(245, 197, 66, 0.16); border: 1px solid rgba(245, 197, 66, 0.4);
@@ -351,10 +374,23 @@
 <div class="lobby-overlay" id="lobbyOverlay">
   <div class="lobby-card">
     <h2>15×15 Gizli Şah Online</h2>
+    <button class="quick-match-btn" onclick="quickMatch()">⚡ Rastgele Eşleş (Hızlı Oyun)</button>
+
+    <div class="open-rooms-box">
+      <div class="open-rooms-title">
+        <span>🌐 Aktif Açık Odalar</span>
+        <span id="openRoomCount">0 oda</span>
+      </div>
+      <div id="openRoomsList" style="font-size:12px;color:var(--muted);text-align:center;padding:8px 0;">
+        Yükleniyor...
+      </div>
+    </div>
+
+    <div style="font-size:11px;color:var(--muted);margin-top:2px;">— VEYA ÖZEL ODA —</div>
     <input type="text" id="roomInput" placeholder="ODA KODU (Örn: A1B2)" maxlength="6">
     <div class="lobby-btns">
-      <button class="mine-btn active-mode" onclick="createRoom()">Oda Oluştur</button>
-      <button onclick="joinRoom()">Odaya Katıl</button>
+      <button onclick="createRoom(false)">Özel Oda Oluştur</button>
+      <button onclick="joinRoom()">Koda Göre Katıl</button>
     </div>
     <div class="lobby-err" id="lobbyErr"></div>
   </div>
@@ -517,6 +553,7 @@ let roomId = null;
 let mySeat = -1;
 let roomRef = null;
 let state = null;
+let openRoomsRef = null;
 
 let mode = "play";
 let selectedPiece = null;
@@ -533,6 +570,57 @@ let mineBoomCellKey = null;
 let mineBoomVictimId = -1;
 let finisherRunning = false;
 let radarUsedThisTurn = false;
+
+/* --- AÇIK ODALARI CANLI LİSTELE --- */
+function listenOpenRooms() {
+  openRoomsRef = db.ref("rooms").orderByChild("isPublic").equalTo(true);
+  openRoomsRef.on("value", snap => {
+    const listEl = document.getElementById("openRoomsList");
+    const countEl = document.getElementById("openRoomCount");
+    const data = snap.val() || {};
+    const waitingRooms = Object.entries(data)
+      .filter(([_, r]) => r && r.phase === "waiting" && Array.isArray(r.players) && r.players.some(p => !p.joined));
+
+    countEl.textContent = `${waitingRooms.length} oda`;
+    if (waitingRooms.length === 0) {
+      listEl.innerHTML = `<div style="color:var(--muted);padding:8px 0;">Şu an bekleyen açık oda yok. "Rastgele Eşleş" ile ilk odayı aç!</div>`;
+      return;
+    }
+    listEl.innerHTML = waitingRooms.map(([code, r]) => {
+      const joined = r.players.filter(p => p.joined).length;
+      return `<div class="open-room-item">
+        <span><b>${code}</b> • ${joined}/4 oyuncu</span>
+        <button onclick="joinSpecificRoom('${code}')">Katıl</button>
+      </div>`;
+    }).join("");
+  });
+}
+listenOpenRooms();
+
+function stopListeningOpenRooms() {
+  if (openRoomsRef) { openRoomsRef.off(); openRoomsRef = null; }
+}
+
+function quickMatch() {
+  db.ref("rooms").orderByChild("isPublic").equalTo(true).once("value").then(snap => {
+    const rooms = snap.val() || {};
+    for (const code of Object.keys(rooms)) {
+      const r = rooms[code];
+      if (r && r.phase === "waiting" && Array.isArray(r.players) && r.players.some(p => !p.joined)) {
+        joinSpecificRoom(code);
+        return;
+      }
+    }
+    createRoom(true);
+  }).catch(err => {
+    document.getElementById("lobbyErr").textContent = "Hata: " + err.message;
+  });
+}
+
+function joinSpecificRoom(code) {
+  document.getElementById("roomInput").value = code;
+  joinRoom();
+}
 
 /* --- SES EFEKTLERİ --- */
 function playTone(freq, endFreq, duration, type = "sine", vol = 0.2) {
@@ -648,8 +736,9 @@ function playDealAnimation(myCards) {
   setTimeout(() => ov.classList.remove("open"), 4600);
 }
 
-function makeInitialState() {
+function makeInitialState(isPublic = false) {
   return {
+    isPublic: !!isPublic,
     phase: "waiting",
     turn: 0,
     moveCount: 0,
@@ -662,7 +751,7 @@ function makeInitialState() {
     lastBomb: [],
     bombEventId: 0,
     mineBoomEvent: { id: 0, ownerId: -1, victimId: -1, r: -1, c: -1 },
-    logs: ["Oda kuruldu! 4 oyuncunun da katılması bekleniyor..."],
+    logs: [isPublic ? "Açık oda kuruldu! 4 oyuncunun da katılması bekleniyor..." : "Özel oda kuruldu! 4 oyuncunun da katılması bekleniyor..."],
     elimEvent: { id: 0, playerId: -1 },
     duel: { active: false, phase: "none", id: 0, whiteId: -1, blackId: -1, prevPos: null, fen: null, whiteTime: 60, blackTime: 60, firstMoveTime: 15, firstMoveDone: false, lastMove: null, doubleMoveActive: false, updatedAt: Date.now() }
   };
@@ -675,11 +764,11 @@ function generateRoomCode() {
   return out;
 }
 
-function createRoom() {
+function createRoom(isPublic = false) {
   roomId = generateRoomCode();
   mySeat = 0;
   roomRef = db.ref(`rooms/${roomId}`);
-  roomRef.set(makeInitialState()).then(() => enterRoom()).catch(err => {
+  roomRef.set(makeInitialState(isPublic)).then(() => enterRoom()).catch(err => {
     document.getElementById("lobbyErr").textContent = "Hata: " + err.message;
   });
 }
@@ -720,6 +809,7 @@ function joinRoom() {
 }
 
 function enterRoom() {
+  stopListeningOpenRooms();
   document.getElementById("lobbyOverlay").classList.add("hidden");
   document.getElementById("roomBadge").innerHTML = `Oda: ${roomId} — Sen: ${NAMES[mySeat]}<small>Kodu kopyalamak için tıkla</small>`;
   roomRef.on("value", snap => {
@@ -884,7 +974,7 @@ function resetGame() {
   if (!roomRef) return;
   finisherRunning = false;
   radarUsedThisTurn = false;
-  const fresh = makeInitialState();
+  const fresh = makeInitialState(state.isPublic);
   fresh.players.forEach((p, i) => p.joined = state.players[i].joined);
   if (fresh.players.every(p => p.joined)) {
     const hands = dealBalancedCards();
